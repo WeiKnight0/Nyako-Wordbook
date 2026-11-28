@@ -31,7 +31,23 @@ export interface SelectedWord { id: string; revision: number }
 /** @description 永久删除影响。 @param 不适用。 @throws 不适用。 */
 export interface DeleteImpact { memberships: number; cards: number; events: number }
 
+/** @description 取卡时的词条及后端评分预估。 @param 不适用。 @throws 不适用。 */
+export interface StudyCard {
+  card_id: string; revision: number; token: string; kanji: string; kana: string; meaning: string;
+  examples_jp: string; examples_cn: string; pitch: string; note: string;
+  previews: { rating: number; due_at_ms: number }[];
+}
+/** @description 当前会话可用卡及最近到期时间。 @param 不适用。 @throws 不适用。 */
+export interface StudyPage { card: StudyCard | null; next_due_at: number | null }
+/** @description 同一评分意图的重试必须保留全部字段。 @param 不适用。 @throws 不适用。 */
+export interface StudyRating {
+  operation: 'rate_study'; session_id: string; card_id: string; revision: number;
+  token: string; event_id: string; rating: number; elapsed_ms: number;
+}
 type Request =
+  | { operation: 'start_study'; timezone: string; library_id: string | null }
+  | { operation: 'next_study' | 'end_study'; session_id: string }
+  | StudyRating
   | { operation: 'libraries' }
   | { operation: 'save_library'; library: Library; expected: number | null }
   | { operation: 'delete_library'; id: string; revision: number }

@@ -12,7 +12,7 @@ import WordDetailView from '../components/WordDetail.vue';
 import EditorDialog from '../components/EditorDialog.vue';
 
 const props = withDefaults(defineProps<{ dataRevision?: number }>(), { dataRevision: 0 });
-const emit = defineEmits<{ diagnostics: []; data: [selected?: string[], section?: 'import' | 'export' | 'backup'] }>();
+const emit = defineEmits<{ study: [scope: { libraries: Library[]; initial: string | null }]; diagnostics: []; data: [selected?: string[], section?: 'import' | 'export' | 'backup'] }>();
 const state = useVocabulary();
 const {
   libraries, storage, error, notice, loading, words, detail, detailLoading, detailError, activeId,
@@ -243,7 +243,7 @@ defineExpose({ modal });
       <button class="nav" :class="{ active: query.unclassified }" @click="scope(null, true)">未分类</button>
       <div class="sidebar-group-label library-heading">词库 <button class="text-button" :disabled="!ready || demo" @click="libraryForm()">新建词库</button></div>
       <div class="library-nav"><div v-for="library in libraries" :key="library.id" class="library-nav-row"><button :class="{ active: query.library_id === library.id }" @click="scope(library.id)">{{ library.name }} <small>{{ library.word_count }}{{ library.archived ? ' · 归档' : '' }}</small></button><button :aria-label="`编辑词库 ${library.name}`" class="text-button" :disabled="demo" @click="libraryForm(library)">编辑</button></div></div>
-      <div class="sidebar-actions"><button class="sidebar-import" :disabled="busy || modal" @click="emit('data', [], 'import')">数据管理</button><button class="text-button" :disabled="demo" @click="emit('diagnostics')">技术诊断</button></div>
+      <div class="sidebar-actions"><button v-if="desktop && ready" class="sidebar-import" :disabled="busy || modal" @click="emit('study', { libraries: libraries.filter(lib => !lib.archived), initial: currentLibrary && !currentLibrary.archived ? currentLibrary.id : null })">学习与复习</button><button class="sidebar-import" :disabled="busy || modal" @click="emit('data', [], 'import')">数据管理</button><button class="text-button" :disabled="demo" @click="emit('diagnostics')">技术诊断</button></div>
     </aside>
     <main :inert="modal">
       <header class="library-header"><div><div class="eyebrow">词汇管理 / {{ currentLibrary ? '词库' : '全部' }}</div><h1 tabindex="-1">{{ query.unclassified ? '未分类' : currentLibrary?.name || '全部词条' }}</h1><p v-if="currentLibrary?.description" class="muted">{{ currentLibrary.description }}</p></div><div class="toolbar"><button class="secondary-button" :disabled="busy" @click="emit('data', [], 'import')">导入文件</button><button :disabled="!ready || busy || demo" @click="newWord">新增词条</button><button v-if="currentLibrary && !demo" class="danger-button" :disabled="busy" @click="deleteLibrary">删除词库</button></div></header>

@@ -256,3 +256,13 @@ MVP 发布前必须完成：类型/静态检查、发行构建、业务与数据
 - Excel 导出的来源元数据继续自动读取；普通表按规范化完整文件路径的 SHA-256 生成内部来源。同路径重复导入可识别已有来源；移动或更名后由写法与读音候选确认，不承诺跨路径稳定身份。
 - 导出页采用范围与保存格式两栏，Excel 为主操作、JSON 折叠，导出范围独立于导入目标。原生 1280×900、700×900 窗口的词库选择和 Excel 按钮边界位于窗口内，宽窗口确认左右分栏。
 - 118 项前端测试、42 项 Rust 测试、类型检查/Vite、fmt 与全 target/feature Clippy 通过。原生完整交换脚本通过自动预览、两词导入、单选 JSON/Excel 导出、Excel 回导未变化、模板、持久修改、备份恢复及两次重启。验收 exe SHA-256 为 `32200E62263EE5CC16BB98C49FCFF1ADDF13F2500A59E3DB7D2DBEC5F8C226AF`。临时验收数据清理，最终重建普通 exe；未重新生成安装包。
+
+### 2026-11-28 正式学习最小闭环（功能分支）
+
+在隔离副本安装锁定的前端依赖，执行 Vitest（123 项通过，含 5 项学习页用例）和 `npm run build`（类型检查与 Vite 构建通过）。在临时 Rust 测试包中使用项目的调度、学习存储、数据库初始化源文件与锁定的 FSRS、SQLite 和 jiff 依赖，运行 5 项测试（含原有参考向量），覆盖四档评分、学习日夏令时边界、时钟倒退、重复请求、写入回滚、额度、成员和暂停状态复核、数据库重开。`cargo fmt --check` 通过。未对正式用户数据库操作。
+
+以上不是完整 Tauri 构建或原生验收。合并前仍需在桌面开发环境运行全量 Rust 测试、Clippy，并验证词库入口、打分、结束与重启后的真实 IPC 行为。此次范围不包含撤销、跳过、埋藏、重置及自定义筛选会话。
+
+随后扩大验证范围：将本分支的完整 `storage/`、正式 `database.rs`、调度与计时源文件放入无窗口测试包，启用 `benchmark` feature，46 项 Rust 测试全部通过。新增的服务级用例通过前端格式的 JSON 请求创建词库与两张卡，写入第一条评分并结束会话，重启真实 StorageService 后重放同一评分，再学习未评分卡；最终数据库仅有两条事件，两卡总评分数为二。此测试未启动 Tauri 窗口。
+
+已准备 Windows 原生学习回归脚本。在 Windows 项目根目录构建 `npm run tauri -- build --no-bundle --features acceptance` 后执行 `.\scripts\windows-study-regression.ps1 -Executable .\src-tauri\target\release\nyako-wordbook.exe`。脚本在新的标记临时目录中建库和录词，验证评分、关闭、重启后继续学习，保存 `study-result.json` 或故障说明。本轮未执行 Windows 脚本；验收 exe 不用作发行版。

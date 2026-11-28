@@ -263,3 +263,70 @@ fn search_index_refresh_and_delete_impact() {
         0
     );
 }
+
+#[test]
+fn study_wire_requests_survive_service_restart_without_double_scoring() {
+    use super::StorageService;
+    use serde_json::{json, Value};
+
+    fn send(service: &StorageService, payload: Value) -> Value {
+        service
+            .vocabulary(serde_json::from_value(payload).unwrap())
+            .unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let start = || StorageService::start(dir.path().to_path_buf()).unwrap();
+    let s = start();
+    let lib = id();
+    send(
+        &s,
+        json!({"operation":"save_library","expected":null,"library":{"id":lib,"name":"学习测试","description":"","archived":false,"revision":1,"word_count":0}}),
+    );
+    for kanji in ["朝顔", "夕顔"] {
+        let mut w = content();
+        w.kanji = kanji.into();
+        w.library_ids.push(lib.clone());
+        send(
+            &s,
+            json!({"operation":"save_word","expected":null,"content":w}),
+        );
+    }
+    let open = json!({"operation":"start_study","timezone":"Asia/Shanghai","library_id":lib});
+    let session = send(&s, open.clone());
+    let next = |session: &Value| json!({"operation":"next_study","session_id":session});
+    let card = send(&s, next(&session))["card"].clone();
+    let event = id();
+    let intent = json!({"operation":"rate_study","session_id":session,"card_id":card["card_id"],"revision":card["revision"],"token":card["token"],"event_id":event,"rating":4,"elapsed_ms":52});
+    assert_eq!(send(&s, intent.clone()), json!(event));
+    let other = send(&s, next(&session))["card"].clone();
+    assert_ne!(other["card_id"], card["card_id"]);
+    send(&s, json!({"operation":"end_study","session_id":session}));
+    drop(s);
+    let reopened = start();
+    assert_eq!(send(&reopened, intent), json!(event));
+    let fresh = send(&reopened, open);
+    assert_ne!(session, fresh);
+    let resumed = send(&reopened, next(&fresh))["card"].clone();
+    assert_eq!(resumed["card_id"], other["card_id"]);
+    assert_ne!(resumed["token"], other["token"]);
+    send(
+        &reopened,
+        json!({"operation":"rate_study","session_id":fresh,"card_id":resumed["card_id"],"revision":resumed["revision"],"token":resumed["token"],"event_id":id(),"rating":4,"elapsed_ms":10}),
+    );
+    assert!(send(&reopened, next(&fresh))["card"].is_null());
+    drop(reopened);
+    let conn = Connection::open_with_flags(
+        dir.path().join("data/main.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT (SELECT count(*) FROM review_events),sum(reps) FROM cards",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )
+        .unwrap(),
+        (2, 2)
+    );
+}
