@@ -15,8 +15,9 @@ permissions:
   contents: read
 jobs:
   rules:
+    # PR 的目标分支是 base_ref；head_ref 是源分支，用它匹配会让所有 feature 分支的 PR 跳过验证。
     if: >-
-      (github.event_name == 'pull_request' && contains(fromJSON('["main","dev"]'), github.head_ref)) ||
+      (github.event_name == 'pull_request' && contains(fromJSON('["main","dev"]'), github.base_ref)) ||
       (github.event_name != 'pull_request' &&
         (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' ||
           (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&

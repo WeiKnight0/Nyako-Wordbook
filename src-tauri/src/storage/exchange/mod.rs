@@ -20,13 +20,9 @@ use std::sync::atomic::Ordering;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub(crate) enum ExchangeRequest {
-    PendingImports,
     ExcelTemplate {
         path: std::path::PathBuf,
         expected: Option<output::Fingerprint>,
-    },
-    ResumeImport {
-        task_id: String,
     },
     Preview {
         path: std::path::PathBuf,
@@ -84,10 +80,6 @@ pub(super) fn execute(
         ExchangeRequest::ExcelTemplate { path, expected } => {
             excel_template::save(&path, expected.as_ref(), control)?;
             Ok(serde_json::json!({"saved":true}))
-        }
-        ExchangeRequest::PendingImports => serde_json::to_value(import::pending(conn, root)?),
-        ExchangeRequest::ResumeImport { task_id } => {
-            serde_json::to_value(import::resume(conn, root, &task_id)?)
         }
         ExchangeRequest::Preview { .. } | ExchangeRequest::InspectExcel { .. } => {
             return Err(AppError::validation("预览必须先在独立文件任务中解析"))
@@ -148,6 +140,7 @@ use std::{collections::HashSet, fs::File, io::Read, path::Path};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ImportOptions {
+    #[serde(default)]
     pub source_namespace: String,
     #[serde(default)]
     pub excel: excel::ExcelOptions,
@@ -246,7 +239,7 @@ fn parse_json(
     }
     envelope["words"] = serde_json::json!([]);
     let document: Document = serde_json::from_value(envelope).map_err(format::json_error)?;
-    if document.format != "nyako-wordbook" || document.version != 2 {
+    if document.format != "nyako-wordbook" || document.version != 1 {
         return Err(AppError::validation("不支持的 JSON 格式或版本"));
     }
     super::validation::text(&document.source_namespace, 1, 1000)?;
@@ -316,8 +309,20 @@ pub(super) fn preview_controlled(
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"));
     let (namespace, total) = if is_excel {
-        let (namespace, rows, present) =
-            excel::parse(&bytes, &options.excel, &options.source_namespace, control)?;
+        let automatic_namespace = format!(
+            "nyako:excel:file:{}",
+            hash(source.canonicalize()?.to_string_lossy().as_bytes())
+        );
+        let (namespace, rows, present) = excel::parse(
+            &bytes,
+            &options.excel,
+            if options.source_namespace.is_empty() {
+                &automatic_namespace
+            } else {
+                &options.source_namespace
+            },
+            control,
+        )?;
         let total = rows.len();
         for (line, word) in rows {
             stage_row(&tx, line, word, &present)?;
@@ -364,12 +369,14 @@ mod format_tests {
     use super::*;
 
     #[test]
-    fn json_rejects_duplicate_keys_unknown_fields_and_bad_relations() {
+    fn json_rejects_duplicate_keys_unknown_fields_and_empty_meaning() {
         assert!(format::strict_json(br#"{"a":1,"a":2}"#).is_err());
-        let mut word: ExchangeWord = serde_json::from_value(serde_json::json!({"kanji":"猫","kana":"ねこ","senses":[{"meaning":"猫"}],"examples":[{"jp":"猫だ","sense_index":2}]})).unwrap();
+        let mut word: ExchangeWord =
+            serde_json::from_value(serde_json::json!({"kanji":"猫","kana":"ねこ","meaning":""}))
+                .unwrap();
         assert!(word.validate().is_err());
         assert!(serde_json::from_value::<ExchangeWord>(
-            serde_json::json!({"kana":"ねこ","senses":[],"card_state":"new"})
+            serde_json::json!({"kana":"ねこ","meaning":"猫","card_state":"new"})
         )
         .is_err());
     }

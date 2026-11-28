@@ -12,7 +12,7 @@ import WordDetailView from '../components/WordDetail.vue';
 import EditorDialog from '../components/EditorDialog.vue';
 
 const props = withDefaults(defineProps<{ dataRevision?: number }>(), { dataRevision: 0 });
-const emit = defineEmits<{ diagnostics: []; data: [selected?: string[], section?: 'import' | 'export' | 'backup'] }>();
+const emit = defineEmits<{ study: [scope: { libraries: Library[]; initial: string | null }]; diagnostics: []; data: [selected?: string[], section?: 'import' | 'export' | 'backup'] }>();
 const state = useVocabulary();
 const {
   libraries, storage, error, notice, loading, words, detail, detailLoading, detailError, activeId,
@@ -182,9 +182,11 @@ async function deleteSelection(selection: { id: string; revision: number }[]) {
   });
 }
 function deleteWords() { void deleteSelection([...selected.value]); }
-function deleteCurrentWord() {
-  if (!detail.value || busy.value || modal.value) return;
-  void deleteSelection([{ id: detail.value.content.id, revision: detail.value.revision }]);
+async function deletedWord() {
+  selected.value = [];
+  await closeEditor();
+  if (exitRequested.value) return;
+  await action(async () => { await refresh(true); notice.value = '已删除 1 个词条。'; });
 }
 async function confirm() {
   const current = confirmation.value!;
@@ -241,7 +243,7 @@ defineExpose({ modal });
       <button class="nav" :class="{ active: query.unclassified }" @click="scope(null, true)">未分类</button>
       <div class="sidebar-group-label library-heading">词库 <button class="text-button" :disabled="!ready || demo" @click="libraryForm()">新建词库</button></div>
       <div class="library-nav"><div v-for="library in libraries" :key="library.id" class="library-nav-row"><button :class="{ active: query.library_id === library.id }" @click="scope(library.id)">{{ library.name }} <small>{{ library.word_count }}{{ library.archived ? ' · 归档' : '' }}</small></button><button :aria-label="`编辑词库 ${library.name}`" class="text-button" :disabled="demo" @click="libraryForm(library)">编辑</button></div></div>
-      <div class="sidebar-actions"><button class="sidebar-import" :disabled="busy || modal" @click="emit('data', [], 'import')">数据管理</button><button class="text-button" :disabled="demo" @click="emit('diagnostics')">技术诊断</button></div>
+      <div class="sidebar-actions"><button v-if="desktop && ready" class="sidebar-import" :disabled="busy || modal" @click="emit('study', { libraries: libraries.filter(lib => !lib.archived), initial: currentLibrary && !currentLibrary.archived ? currentLibrary.id : null })">学习与复习</button><button class="sidebar-import" :disabled="busy || modal" @click="emit('data', [], 'import')">数据管理</button><button class="text-button" :disabled="demo" @click="emit('diagnostics')">技术诊断</button></div>
     </aside>
     <main :inert="modal">
       <header class="library-header"><div><div class="eyebrow">词汇管理 / {{ currentLibrary ? '词库' : '全部' }}</div><h1 tabindex="-1">{{ query.unclassified ? '未分类' : currentLibrary?.name || '全部词条' }}</h1><p v-if="currentLibrary?.description" class="muted">{{ currentLibrary.description }}</p></div><div class="toolbar"><button class="secondary-button" :disabled="busy" @click="emit('data', [], 'import')">导入文件</button><button :disabled="!ready || busy || demo" @click="newWord">新增词条</button><button v-if="currentLibrary && !demo" class="danger-button" :disabled="busy" @click="deleteLibrary">删除词库</button></div></header>
@@ -283,11 +285,11 @@ defineExpose({ modal });
           <WordList ref="wordList" :words="words" :active-id="activeId" :selected="selected" :loading="loading" :readonly="demo" :compact="readerVisible" :reveal-active="navigating" @position="listPage = Math.floor($event / 100)" @select="chooseWord" @toggle="toggle" @range="range" @open="openWord" />
           <footer><span>{{ loading ? '正在更新…' : `已加载 ${words.length} / ${total} 条` }}</span><nav class="list-pagination" aria-label="词条列表分页"><button :disabled="loading || navigating || listPage === 0" @click="changePage(-1)">上一页</button><span aria-live="polite">第 {{ listPage + 1 }} / {{ pageCount }} 页</span><button :disabled="loading || navigating || listPage + 1 >= pageCount" @click="changePage(1)">下一页</button></nav></footer>
         </div>
-        <WordDetailView v-if="readerVisible" :word="detailLoading ? undefined : detail" :libraries="libraries" :readonly="demo" :position="activeIndex + 1" :total="total" :has-previous="activeIndex > 0" :has-next="activeIndex < words.length - 1 || Boolean(cursor)" :navigating="navigating || detailLoading || loading" :error="detailError" @navigate="navigateWord" @retry="select(activeId)" @edit="editWord" @delete="deleteCurrentWord" @close="closeDetail" />
+        <WordDetailView v-if="readerVisible" :word="detailLoading ? undefined : detail" :libraries="libraries" :readonly="demo" :position="activeIndex + 1" :total="total" :has-previous="activeIndex > 0" :has-next="activeIndex < words.length - 1 || Boolean(cursor)" :navigating="navigating || detailLoading || loading" :error="detailError" @navigate="navigateWord" @retry="select(activeId)" @edit="editWord" @close="closeDetail" />
       </section>
     </main>
     <Transition name="dialog"><LibraryEditor v-if="libraryDialog" ref="libraryEditor" :library="editingLibrary" @close="closeEditor" @saved="savedLibrary" @continue-editing="exitRequested = false" /></Transition>
-    <Transition name="dialog"><WordEditor v-if="wordDialog" ref="editor" :word="editingWord" :libraries="libraries" :library-id="query.library_id" @close="closeEditor" @saved="savedWord" @continue-editing="exitRequested = false" /></Transition>
+    <Transition name="dialog"><WordEditor v-if="wordDialog" ref="editor" :word="editingWord" :libraries="libraries" :library-id="query.library_id" @close="closeEditor" @saved="savedWord" @deleted="deletedWord" @continue-editing="exitRequested = false" /></Transition>
     <Transition name="dialog"><EditorDialog v-if="confirmation" :title="confirmation.title" :busy="busy" @close="closeConfirmation"><div class="editor-form"><p v-if="error" class="error" role="alert">{{ error }}</p><p>{{ confirmation.message }}</p><p v-if="confirmation.stage === 2" class="error">第二次确认：此操作将永久删除上述数据。</p><button class="danger-button" :disabled="busy" @click="confirm">{{ confirmation.second && confirmation.stage === 1 ? '我已了解，继续确认' : '确认执行' }}</button><button :disabled="busy" @click="confirmation = undefined">取消</button></div></EditorDialog></Transition>
   </div>
 </template>

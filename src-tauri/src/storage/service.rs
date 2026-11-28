@@ -1,4 +1,4 @@
-use super::{libraries, migrations, models::*, query, settings, words, StorageStatus};
+use super::{libraries, migrations, models::*, query, settings, study, words, StorageStatus};
 use crate::error::AppError;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,25 @@ use std::{
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum VocabularyRequest {
     Libraries,
+    StartStudy {
+        timezone: String,
+        library_id: Option<String>,
+    },
+    NextStudy {
+        session_id: String,
+    },
+    RateStudy {
+        session_id: String,
+        card_id: String,
+        revision: i64,
+        token: String,
+        event_id: String,
+        rating: u8,
+        elapsed_ms: i64,
+    },
+    EndStudy {
+        session_id: String,
+    },
     SaveLibrary {
         library: Library,
         expected: Option<i64>,
@@ -50,6 +69,39 @@ fn execute(
     request: VocabularyRequest,
 ) -> Result<serde_json::Value, AppError> {
     let value = match request {
+        VocabularyRequest::StartStudy {
+            timezone,
+            library_id,
+        } => return study::start(conn, &timezone, library_id.as_deref(), libraries::now()?),
+        VocabularyRequest::NextStudy { session_id } => {
+            return study::next(conn, &session_id, libraries::now()?)
+        }
+        VocabularyRequest::RateStudy {
+            session_id,
+            card_id,
+            revision,
+            token,
+            event_id,
+            rating,
+            elapsed_ms,
+        } => {
+            return study::rate(
+                conn,
+                study::Submission {
+                    session_id: &session_id,
+                    card_id: &card_id,
+                    revision,
+                    token: &token,
+                    event_id: &event_id,
+                    rating,
+                    elapsed_ms,
+                },
+                libraries::now()?,
+            )
+        }
+        VocabularyRequest::EndStudy { session_id } => {
+            return study::end(conn, &session_id, libraries::now()?)
+        }
         VocabularyRequest::Libraries => serde_json::to_value(libraries::list(conn)?),
         VocabularyRequest::SaveLibrary { library, expected } => {
             serde_json::to_value(libraries::save(conn, library, expected)?)
@@ -123,8 +175,9 @@ fn open(root: &Path) -> Result<Connection, AppError> {
         std::fs::create_dir_all(root.join(folder))?;
     }
     let _timing = crate::timing::Timing::start("storage/open_total");
-    let conn = migrations::open_database(&root.join("data/main.sqlite3"), &root.join("backups"))?;
+    let conn = migrations::open_database(&root.join("data/main.sqlite3"))?;
     query::register(&conn)?;
+    study::abandon_interrupted(&conn, libraries::now()?)?;
     Ok(conn)
 }
 

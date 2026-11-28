@@ -7,6 +7,7 @@ pub mod models;
 mod query;
 mod service;
 mod settings;
+mod study;
 mod validation;
 mod words;
 

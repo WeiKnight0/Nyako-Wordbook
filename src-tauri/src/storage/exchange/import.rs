@@ -109,58 +109,6 @@ pub(super) fn prepare(conn: &Connection, root: &Path, task: &str) -> Result<(), 
     Ok(())
 }
 
-/// @description 列出已完整预览且尚未提交的暂存任务，不自动续写。
-/// @param conn 正式库；root 数据根目录。
-/// @throws 文件或暂存库读取失败时返回错误。
-pub(super) fn pending(conn: &Connection, root: &Path) -> Result<Vec<Preview>, AppError> {
-    let mut result = Vec::new();
-    for entry in std::fs::read_dir(root.join("staging"))? {
-        let path = entry?.path();
-        if !path.join("import.sqlite3").is_file() {
-            continue;
-        }
-        let task = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| AppError::validation("暂存目录名称无效"))?;
-        let staged = stage(root, task)?;
-        let ready = staged.query_row(
-            "SELECT count(*) FROM metadata WHERE key IN ('preview','target_snapshot')",
-            [],
-            |row| row.get::<_, i64>(0),
-        )? == 2;
-        let committed = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM import_jobs WHERE id=?1 AND status='committed')",
-            [task],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if ready && !committed {
-            let mut preview: Preview = metadata(&staged, "preview")?;
-            preview.path = metadata(&staged, "source")?;
-            result.push(preview);
-        }
-    }
-    Ok(result)
-}
-
-/// @description 显式重新核对遗留任务，重新选择冲突策略后才可提交。
-/// @param conn 正式库；root 数据根；task 已暂存任务标识。
-/// @throws 源文件变动或读取错误时拒绝继续。
-pub(super) fn resume(conn: &Connection, root: &Path, task: &str) -> Result<Preview, AppError> {
-    let staged = stage(root, task)?;
-    let mut preview: Preview = metadata(&staged, "preview")?;
-    let source: PathBuf = metadata(&staged, "source")?;
-    preview.path = source.clone();
-    if hash(&read_source(&source)?) != preview.file_hash {
-        return Err(AppError::new(
-            "IMPORT_SOURCE_CHANGED",
-            "源文件已变化，请重新预览",
-        ));
-    }
-    prepare(conn, root, task)?;
-    Ok(preview)
-}
-
 fn candidates(
     conn: &Connection,
     word: &ExchangeWord,
@@ -176,7 +124,7 @@ fn candidates(
             .optional()?,
         None => None,
     };
-    let mut stmt = conn.prepare("SELECT w.id,w.revision,w.kanji,w.kana,(SELECT meaning FROM senses WHERE word_id=w.id ORDER BY position LIMIT 1) FROM words w WHERE w.id=?1 OR (w.kana=?2 AND coalesce(w.kanji,'')=?3) ORDER BY w.id")?;
+    let mut stmt = conn.prepare("SELECT w.id,w.revision,w.kanji,w.kana,w.meaning FROM words w WHERE w.id=?1 OR (w.kana=?2 AND coalesce(w.kanji,'')=?3) ORDER BY w.id")?;
     let mut rows: Vec<Candidate> = stmt
         .query_map(params![matched, word.kana, word.kanji], |r| {
             Ok(Candidate {
@@ -333,32 +281,10 @@ pub(super) fn portable(input: &WordInput) -> ExchangeWord {
         kana: input.kana.clone(),
         parts_of_speech: input.pos.clone(),
         jlpt: input.jlpt.clone(),
-        pitch_accents: input
-            .pitches
-            .iter()
-            .map(|p| ExchangePitch {
-                downstep: p.downstep,
-            })
-            .collect(),
-        senses: input
-            .senses
-            .iter()
-            .map(|s| ExchangeSense {
-                meaning: s.meaning.clone(),
-            })
-            .collect(),
-        examples: input
-            .examples
-            .iter()
-            .map(|e| ExchangeExample {
-                jp: e.jp.clone(),
-                cn: e.cn.clone(),
-                sense_index: e
-                    .sense_id
-                    .as_ref()
-                    .and_then(|id| input.senses.iter().position(|s| &s.id == id)),
-            })
-            .collect(),
+        meaning: input.meaning.clone(),
+        pitch: input.pitch.clone(),
+        examples_jp: input.examples_jp.clone(),
+        examples_cn: input.examples_cn.clone(),
         note: input.note.clone(),
     }
 }
@@ -385,9 +311,10 @@ fn merge(
         "kana",
         "parts_of_speech",
         "jlpt",
-        "pitch_accents",
-        "senses",
-        "examples",
+        "pitch",
+        "meaning",
+        "examples_jp",
+        "examples_cn",
         "note",
     ] {
         if !present.contains(field) {
@@ -422,9 +349,10 @@ pub(super) fn commit(
         "kana",
         "parts_of_speech",
         "jlpt",
-        "pitch_accents",
-        "senses",
-        "examples",
+        "pitch",
+        "meaning",
+        "examples_jp",
+        "examples_cn",
         "note",
     ]
     .into_iter()
@@ -567,33 +495,6 @@ pub(super) fn commit(
         if !unchanged {
             let mut input = merged.input()?;
             input.id = word_id.clone();
-            if let (Some(detail), Some(previous)) = (&existing, &current) {
-                if previous.senses == merged.senses {
-                    input.senses = detail.content.senses.clone();
-                }
-                if previous.examples == merged.examples
-                    && previous.senses != merged.senses
-                    && !previous.examples.is_empty()
-                    && !(choice.strategy == "replace" && choice.fields.contains("examples"))
-                {
-                    return Err(AppError::validation("替换义项时请同时确认例句及其义项关联"));
-                }
-                input
-                    .examples
-                    .iter_mut()
-                    .zip(&merged.examples)
-                    .for_each(|(example, portable)| {
-                        example.sense_id = portable
-                            .sense_index
-                            .map(|index| input.senses[index].id.clone());
-                    });
-                if previous.examples == merged.examples && previous.senses == merged.senses {
-                    input.examples = detail.content.examples.clone();
-                }
-                if previous.pitch_accents == merged.pitch_accents {
-                    input.pitches = detail.content.pitches.clone();
-                }
-            }
             input.library_ids = existing
                 .as_ref()
                 .map(|v| v.content.library_ids.clone())
